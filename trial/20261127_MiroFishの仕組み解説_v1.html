@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiroFish の仕組み（住民・名簿・Zep）</title>
+<style>
+  body { font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; background:#f6f7f9; color:#1f2933; margin:0; line-height:1.85; font-size:16px; }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  .lead { color:#52606d; margin:0 0 32px; }
+  h2 { font-size: 21px; margin: 48px 0 12px; }
+  h3 { font-size: 17px; margin: 28px 0 8px; }
+  .card { background:#fff; border:1px solid #e4e7eb; border-radius:12px; padding:20px 24px; margin:16px 0; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+  .tag { display:inline-block; font-size:12px; font-weight:600; padding:2px 10px; border-radius:999px; background:#eef2f7; color:#3e4c59; margin-bottom:6px; }
+  .summary li { font-weight:700; font-size:17px; margin:6px 0; }
+  table { border-collapse: collapse; width:100%; background:#fff; font-size:15px; }
+  th, td { border:1px solid #e4e7eb; padding:10px 12px; text-align:left; vertical-align:top; }
+  th { background:#f0f3f7; font-weight:600; }
+  .flow { display:grid; grid-template-columns: 1fr; gap:10px; }
+  .step { background:#fff; border:1px solid #e4e7eb; border-radius:12px; padding:14px 18px; }
+  .step b.num { display:inline-block; width:28px; height:28px; line-height:28px; text-align:center; border-radius:50%; background:#1f2933; color:#fff; font-size:14px; margin-right:8px; }
+  .arrow { text-align:center; color:#9aa5b1; font-size:18px; margin:-4px 0; }
+  .tech { font-size:14px; color:#52606d; background:#f8f9fb; border-radius:8px; padding:8px 12px; margin-top:8px; }
+  code { font-family: Consolas, monospace; font-size: 13px; background:#eef2f7; padding:1px 5px; border-radius:4px; }
+  .note { font-size:13px; color:#616e7c; }
+  .ok { background:#eef8f1; }
+  .warn { background:#fdf3ee; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>MiroFish の仕組み</h1>
+<p class="lead">「住民」「名簿」「Zep」が何で、なぜ今回の実験で問題になるのかを説明します。2026年11月27日、MiroFish のコード（<code>C:\Users\yuuik\Claude-code\MiroFish\backend\app\services\</code>）を読んで確かめた内容です。</p>
+
+<div class="card summary">
+<span class="tag">サマリー</span>
+<ul>
+  <li>MiroFish は、資料に出てくる人や組織を AI に演じさせ、架空の SNS 上で反応を再現する道具です。</li>
+  <li>「住民」は、その架空の SNS で投稿やいいねをする AI の演者のことです。</li>
+  <li>住民は資料に名前が出てくる人や組織からしか生まれないため、リリース1本では数人にしかなりません。</li>
+  <li>「名簿」は、記者や生活者を住民として登場させるために私が足そうとした、役回りだけを並べた資料です。</li>
+  <li>Zep は資料から登場人物を抜き出して覚えておく係で、Supabase に替えるにはプログラムの書き換えが要ります。</li>
+</ul>
+</div>
+
+<h2>1. ひとことで言うと</h2>
+<p>MiroFish は、プレスリリースや報告書を読ませると、そこに出てくる人や組織を AI の演者に仕立て、架空の X（旧 Twitter）と架空の Reddit（米国の掲示板）で何十ラウンドも自由に投稿させる道具です。最後に、レポート係の AI がその様子を読み、「どう広がったか」の報告書を書きます。</p>
+<p>広報の仕事に置き換えると、発表前に、記事にしそうな人たちを集めた模擬の記者会見と SNS を開き、反応を観察するようなものです。ただし、会場に呼べるのは<strong>資料に名前が書いてある人だけ</strong>です。ここが今回の論点になります。</p>
+
+<h2>2. 登場する係と、1回の実験の流れ</h2>
+<p>ソラネ食品のリリースを入れた場合に、何が起きるかを順に書きます。</p>
+
+<div class="flow">
+  <div class="step"><b class="num">1</b><b>設計係（LLM＝今回は Gemini）が、リリースを読んで「登場人物の種類」を決めます。</b><br>
+    「この話なら、食品メーカー・記者・消費者団体・栄養の専門家…といった種類の人が関係しそうだ」と、種類を必ず10個決めます。最後の2つは「その他の個人」「その他の組織」の受け皿です。
+    <div class="tech">技術：<code>ontology_generator.py</code>。種類の数は「正好10个（ちょうど10個）」とプロンプトで決め打ちされています。</div></div>
+  <div class="arrow">↓</div>
+  <div class="step"><b class="num">2</b><b>記憶係（Zep）が、リリースの本文から「実際に名前が出てくる人や組織」を抜き出し、関係図にします。</b><br>
+    リリースを500字ずつに切って Zep に送ると、Zep が自分の AI で「ソラネ食品」「空野 誠（社長）」「全国のスーパーマーケット」「通販サイトの会員」などを抜き出し、「社長は会社に属する」のような線でつなぎます。この関係図を「知識グラフ」と呼びます。
+    <div class="tech">技術：<code>graph_builder.py</code> が Zep Cloud の <code>graph.add</code> に本文を送ります。抜き出しは Zep 側の仕事で、MiroFish は結果を受け取るだけです。</div></div>
+  <div class="arrow">↓</div>
+  <div class="step"><b class="num">3</b><b>配役係（Gemini）が、抜き出された人や組織1つにつき1人ずつ、住民の人物設定を書きます。</b><br>
+    個人なら性格・年齢・職業・話し方を、組織なら「公式アカウントの中の人」の設定を書きます。<strong>抜き出された数＝住民の数</strong>です。設計係が「記者」という種類を用意していても、本文に記者の名前が1つも無ければ、記者の住民は生まれません。
+    <div class="tech">技術：<code>zep_entity_reader.py</code> が種類の付いた人・組織だけを拾い、<code>oasis_profile_generator.py</code> が1件ずつ人物設定を作ります。</div></div>
+  <div class="arrow">↓</div>
+  <div class="step"><b class="num">4</b><b>進行係が、架空の X と Reddit を開き、ラウンドごとに住民を何人か起こして行動させます。</b><br>
+    1ラウンドは架空の時間で数十分から1時間です。起こされた住民は、タイムラインを見て「投稿する・いいねする・引用する・何もしない」などを Gemini に考えさせて決めます。<strong>住民1人が1回動くたびに Gemini を1回呼ぶ</strong>ので、費用の大半はここで出ます。
+    <div class="tech">技術：<code>simulation_runner.py</code> と、中で動く OASIS（CAMEL-AI が公開している SNS 模擬の部品）。行動の種類は <code>config.py</code> の <code>OASIS_TWITTER_ACTIONS</code> などで決まっています。</div></div>
+  <div class="arrow">↓</div>
+  <div class="step"><b class="num">5</b><b>記憶係（Zep）が、住民の行動を5件ずつまとめて関係図に書き足していきます。</b><br>
+    「記者Aがソラネ食品の投稿を引用して批判した」といった出来事が関係図に加わります。<strong>Zep の無料枠を使うのはここです。</strong>住民と行動が多いほど書き込みが増えます。
+    <div class="tech">技術：<code>zep_graph_memory_updater.py</code>。<code>BATCH_SIZE = 5</code>。</div></div>
+  <div class="arrow">↓</div>
+  <div class="step"><b class="num">6</b><b>レポート係（Gemini）が、関係図を検索し、住民に聞き取りもして、報告書を書きます。</b><br>
+    「反発はどの住民から始まったか」のような問いに、関係図と投稿の記録から答えます。終わった後も、住民の1人を呼び出して話を聞けます。
+    <div class="tech">技術：<code>report_agent.py</code> と <code>zep_tools.py</code>（関係図の検索、住民への聞き取り）。</div></div>
+</div>
+
+<h2>3. 「住民」とは何か</h2>
+<p>住民は、架空の SNS 上で動く AI の演者です。それぞれが人物設定（誰で、どんな考えで、どう話すか）を持ち、ラウンドのたびにタイムラインを見て行動を決めます。英語では agent（エージェント）と呼ばれています。私が「住民」と書いたのは、猪狩さんの依頼文にあった言葉に合わせたためです。</p>
+<p>大事なのは、住民の数と顔ぶれを<strong>人が直接指定する欄が無い</strong>ことです。資料から抜き出された人や組織が、そのまま住民になります。MiroFish の紹介にある「数千の住民」は、紅楼夢の80回分（数十万字）のように、名前が大量に出てくる資料を入れたときの話です。</p>
+
+<h2>4. 今回のリリースだと、住民は誰になるか</h2>
+<p>ソラネ食品のリリースに名前が出てくるのは、次のくらいです（実際に何が抜き出されるかは、走らせるまで分かりません）。</p>
+<table>
+  <tr><th>リリースに出てくるもの</th><th>住民になりそうか</th></tr>
+  <tr><td>株式会社ソラネ食品</td><td>なる（公式アカウントとして）</td></tr>
+  <tr><td>空野 誠（社長）</td><td>なる</td></tr>
+  <tr><td>全国のスーパーマーケット</td><td>なるかもしれない（組織として）</td></tr>
+  <tr><td>自社通販サイトの会員1,000人</td><td>なるかもしれない（集団の代表として1人）</td></tr>
+  <tr><td>記者・専門家・生活者・発信力のある一般ユーザー</td><td><strong>ならない（本文に出てこないため）</strong></td></tr>
+</table>
+<p>このままだと、住民は数人で、しかも会社側の人ばかりになります。「完全無添加」に反発する側がいないので、猪狩さんの問い（反発がどこから始まり、どう効くか）には答えられない見込みです。</p>
+
+<h2>5. 「名簿」とは何か</h2>
+<p>名簿は、この問題を避けるために私が提案した、2枚目の資料です。リリースと一緒に読ませて、記者や生活者を住民として登場させます。中身は役回りと肩書きだけで、意見は書きません。たとえば次のような形です。</p>
+<div class="card">
+  <span class="tag">名簿の例（案）</span><br>
+  ・食品業界紙の記者　大川 実（流通・メーカーの新商品を担当）<br>
+  ・全国紙生活面の記者　森下 葵（食と暮らしの記事を担当）<br>
+  ・管理栄養士　中井 恵（食品表示についての発信が多い）<br>
+  ・小学生2人を育てる会社員　佐伯 直子（朝食の準備に悩んでいる）<br>
+  ・料理の発信でフォロワー8万人の一般ユーザー　「みそしる日記」<br>
+  ……これを記者15人、専門家10人、生活者40人、発信力のある一般ユーザー10人ほど並べます。
+</div>
+<table>
+  <tr><th></th><th>名簿を足す</th><th>リリース1本のまま</th></tr>
+  <tr><td>住民の数</td><td>数十人（名簿の人数＋会社側の数人）</td><td>数人</td></tr>
+  <tr><td>問いに答えられるか</td><td>答えられる見込み</td><td>反発する側がいないため、答えられない見込み</td></tr>
+  <tr><td>依頼の条件との関係</td><td>「資料はリリース1本」から外れる</td><td>条件どおり</td></tr>
+  <tr><td>注意点</td><td>名簿の書き方で結果が変わる。たとえば「食品表示に厳しい」と書けば、その人が反発役になる。肩書きだけに留め、意見や態度は書かない</td><td>費用はほぼかからないが、得られるのは「1本では足りない」という確認だけ</td></tr>
+</table>
+<p class="note">推す案：名簿を足すほうです。依頼の目的は反応の広がり方を見ることなので、反応する人がいない実験では目的を満たせないためです。名簿で結果を誘導しないよう、各人の意見・態度は書かず、名簿の中身も実験の記録に残します。</p>
+
+<h2>6. Zep とは何か。Supabase で代わりになるか</h2>
+<h3>Zep がやっていること（3つ）</h3>
+<table>
+  <tr><th>役目</th><th>流れの中の場所</th><th>Supabase で代われるか</th></tr>
+  <tr><td>文章から人・組織・関係を自動で抜き出す</td><td>2</td><td>代われない。Supabase はデータの置き場で、文章を読んで抜き出す AI は付いていない。抜き出しのプログラムを自分で書く必要がある</td></tr>
+  <tr><td>関係図をしまっておく</td><td>2・5</td><td>代われる（表に保存すればよい）</td></tr>
+  <tr><td>関係図を意味で検索する（「完全無添加に批判的な投稿」など）</td><td>6</td><td>一部代われる（Supabase の pgvector で意味の近さの検索はできる）が、関係図をたどる検索は自作になる</td></tr>
+</table>
+<p>MiroFish のコードは Zep Cloud にしかつながらないように作られています（<code>config.py</code> に「ZEP_API_URL は使えない。Zep Cloud だけにつなぐ」とあります）。Zep を呼んでいる所は <code>graph_builder.py</code>・<code>zep_entity_reader.py</code>・<code>zep_graph_memory_updater.py</code>・<code>zep_tools.py</code> の4つのファイルにまたがっているので、Supabase に替えるにはこの4つを書き換えることになります。試しに1回動かす段階でやる作業ではありません。</p>
+
+<h3>Zep の無料枠</h3>
+<p>Zep の料金ページ（<a href="https://www.getzep.com/pricing/">getzep.com/pricing</a>、2026年11月27日に検索結果の抜粋で確認）では、無料で毎月10,000クレジットが使えます。繰り越しはありません。1回の書き込みで何クレジット減るかは確かめられていないので、走らせる前と後に Zep の管理画面で残りを見比べて記録します。</p>
+
+<h3>Zep 以外の選択肢</h3>
+<p>MiroFish 本体ではなく、有志の派生版に、Zep を手元の Neo4j（関係図を扱うデータベース）と Graphiti（Zep が公開している抜き出しの部品）に置き換えたものがあります（<a href="https://github.com/666ghj/MiroFish/issues/235">MiroFish の要望 #235</a> で紹介されている <a href="https://github.com/nikmcfly/MiroFish-Offline">MiroFish-Offline</a>、<a href="https://github.com/tt-a1i/MiroFish-local">MiroFish-local</a> など）。中身はまだ読んでいません。</p>
+
+<table>
+  <tr><th>選択肢</th><th>今回の実験に向くか</th><th>向く場面</th></tr>
+  <tr class="ok"><td>Zep Cloud の無料枠（推す案）</td><td>向く。作業が要らない</td><td>架空の資料で試すとき</td></tr>
+  <tr><td>Supabase に書き換える</td><td>向かない。4ファイルの書き換えと、抜き出しの自作が要る</td><td>MiroFish を本格的に使い、データを全部手元の DB に集めたいとき</td></tr>
+  <tr class="warn"><td>有志の派生版（Neo4j＋Graphiti）</td><td>今は向かない。他人のコードを読んで確かめる手間がかかる</td><td>客先の非公開資料を入れるので、社外のサーバーに送りたくないとき</td></tr>
+</table>
+<p class="note">注意：Zep Cloud を使うと、入れた資料の本文と住民の行動は Zep 社（米国）のサーバーに送られます。今回は架空の資料なので問題ありませんが、客先の未発表のリリースを入れる段階では、この点を先に決める必要があります。</p>
+
+<h2>7. 費用はどこで出るか</h2>
+<table>
+  <tr><th>どこで</th><th>何に払うか</th><th>増える条件</th></tr>
+  <tr><td>流れの 1・3・6</td><td>Gemini（設計・配役・レポート）</td><td>住民の数、報告書の長さ</td></tr>
+  <tr><td>流れの 4</td><td>Gemini（住民が動くたび1回）</td><td>住民の数 × ラウンド数 × 起きる割合。<strong>ここが一番大きい</strong></td></tr>
+  <tr><td>流れの 2・5</td><td>Zep のクレジット（無料枠の中なら0円）</td><td>資料の長さ、住民の行動の数</td></tr>
+</table>
+<p>MiroFish 自体には、使ったトークン（AI に渡した文字の量）を記録する仕組みがありません。費用を実測するには、Gemini への呼び出しを数える記録の仕組みを実験用に足すか、Google の請求画面を前後で見比べます。</p>
+
+<h2>用語</h2>
+<table>
+  <tr><th>言葉</th><th>意味</th></tr>
+  <tr><td>住民（エージェント）</td><td>架空の SNS で投稿やいいねをする AI の演者。人物設定を持つ</td></tr>
+  <tr><td>名簿</td><td>今回私が提案した2枚目の資料。役回りと肩書きだけを並べ、記者や生活者を住民として登場させる</td></tr>
+  <tr><td>シード資料</td><td>最初に読ませる資料。今回はソラネ食品のリリース</td></tr>
+  <tr><td>ラウンド</td><td>架空の SNS の時間を1区切り進めること。そのたびに何人かの住民が動く</td></tr>
+  <tr><td>知識グラフ（関係図）</td><td>人・組織を点、関係を線で結んだ図。Zep が作ってしまっておく</td></tr>
+  <tr><td>Zep</td><td>文章から関係図を作り、覚えておき、検索できるようにするクラウドの道具</td></tr>
+  <tr><td>OASIS</td><td>架空の X や Reddit を動かす部品。CAMEL-AI が公開している</td></tr>
+  <tr><td>LLM</td><td>文章を読み書きする AI。今回は Google の Gemini 2.5 Flash</td></tr>
+  <tr><td>トークン</td><td>AI に渡す・AI が返す文字の量の単位。料金はこれで決まる</td></tr>
+</table>
+
+</main>
+</body>
+</html>
